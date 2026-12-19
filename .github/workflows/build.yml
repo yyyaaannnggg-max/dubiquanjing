@@ -1,0 +1,59 @@
+name: Build IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build unsigned app
+        run: |
+          set -euo pipefail
+          PROJ=$(find "$GITHUB_WORKSPACE" -maxdepth 3 -name "VoxAtmos17.xcodeproj" -type d | head -n 1)
+          echo "Using project: $PROJ"
+          if [ -z "$PROJ" ]; then echo "VoxAtmos17.xcodeproj not found"; exit 1; fi
+          xcodebuild \
+            -project "$PROJ" \
+            -target VoxAtmos17 \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$GITHUB_WORKSPACE/out" \
+            OBJROOT="$GITHUB_WORKSPACE/out/obj" \
+            IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Ad-hoc sign and package
+        run: |
+          set -euo pipefail
+          APP=$(find "$GITHUB_WORKSPACE/out" -maxdepth 2 -name "VoxAtmos17.app" -type d | head -n 1)
+          echo "App: $APP"
+          if [ -z "$APP" ]; then echo "VoxAtmos17.app not found"; exit 1; fi
+          codesign --force --sign - --timestamp=none "$APP"
+          codesign -dv "$APP" 2>&1 || true
+          rm -rf "$GITHUB_WORKSPACE/Payload" "$GITHUB_WORKSPACE/VoxAtmos17.ipa"
+          mkdir -p "$GITHUB_WORKSPACE/Payload"
+          cp -R "$APP" "$GITHUB_WORKSPACE/Payload/"
+          cd "$GITHUB_WORKSPACE"
+          zip -qry VoxAtmos17.ipa Payload
+          ls -lh VoxAtmos17.ipa
+          unzip -l VoxAtmos17.ipa | head -n 25
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxAtmos17-ipa
+          path: VoxAtmos17.ipa
+          if-no-files-found: error
